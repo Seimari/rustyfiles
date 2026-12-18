@@ -56,7 +56,7 @@ fn worth_asking(server: &str) -> bool {
 }
 
 /// `X:...` on a network drive: the `server\share` it is connected to (without the leading backslashes).
-fn drive_target(s: &str) -> Option<String> {
+pub(crate) fn drive_target(s: &str) -> Option<String> {
     let b = s.as_bytes();
     if b.len() < 2 || b[1] != b':' || !b[0].is_ascii_alphabetic() {
         return None;

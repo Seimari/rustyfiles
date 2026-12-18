@@ -1456,6 +1456,19 @@ pub mod wsearch {
         pub entry: rf_core::Entry,
     }
     pub fn is_indexed(_root: &Path) -> bool { false }
+    /// A share searched through its Windows server's index: Windows only.
+    #[derive(Debug, Clone)]
+    pub struct Remote;
+    pub fn remote_target(_root: &Path) -> Option<Remote> { None }
+    pub fn search_remote(
+        _remote: &Remote,
+        _query: &str,
+        _max: usize,
+        _cancel: &dyn Fn() -> bool,
+        _on_batch: &mut dyn FnMut(Vec<Hit>),
+    ) -> anyhow::Result<u64> {
+        Ok(0)
+    }
     pub fn search(
         _root: &Path,
         _query: &str,

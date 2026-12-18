@@ -3923,7 +3923,11 @@ impl FolderView {
                     //    our index, only what it adds (matches inside files)
                     // (both asked of Windows' search service, which can hang where it is broken or switched off: issue 67, "it just
                     // says loading": each answer is waited for only so long, then the disk is walked as where nothing is indexed)
-                    let indexed = use_index && !glob && {
+                    // A folder on a Windows server's share is asked of that server's own index, as Explorer does: it is never in
+                    // this PC's crawl scope, so it was walked over SMB, names only (no network traffic to find out: a drive letter is
+                    // looked up in this PC's connections)
+                    let remote = (use_index && !glob).then(|| rf_win::wsearch::remote_target(&root)).flatten();
+                    let indexed = remote.is_some() || use_index && !glob && {
                         let r = root.clone();
                         within(Duration::from_secs(3), move || rf_win::wsearch::is_indexed(&r)).unwrap_or_else(|| {
                             log::warn!("search: Windows Search did not say in 3 s whether {} is indexed; walking instead", root.display());
@@ -3943,7 +3947,7 @@ impl FolderView {
                         let (done_tx, done_rx) = std::sync::mpsc::channel();
                         let _ = std::thread::Builder::new().name("rf-wsearch".into()).spawn(move || {
                             let stop = || cancel2.load(Ordering::Relaxed) || given_up2.load(Ordering::Relaxed);
-                            let r = rf_win::wsearch::search(&root2, &query2, max_results, &stop, &mut |hits| {
+                            let mut on_hits = |hits: Vec<rf_win::wsearch::Hit>| {
                                 delivered2.fetch_add(hits.len().max(1), Ordering::Relaxed);
                                 let mut es = Vec::with_capacity(hits.len());
                                 let mut ps = Vec::with_capacity(hits.len());
@@ -3959,7 +3963,11 @@ impl FolderView {
                                     es.push(h.entry);
                                 }
                                 let _ = tx2.unbounded_send(Msg::Hits(es, ps));
-                            });
+                            };
+                            let r = match &remote {
+                                Some(remote) => rf_win::wsearch::search_remote(remote, &query2, max_results, &stop, &mut on_hits),
+                                None => rf_win::wsearch::search(&root2, &query2, max_results, &stop, &mut on_hits),
+                            };
                             let _ = done_tx.send(r.map(|n| n as usize).map_err(|e| format!("{e:#}")));
                         });
                         let started = std::time::Instant::now();
