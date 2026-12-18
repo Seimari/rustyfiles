@@ -8,7 +8,11 @@ param(
     [string]$LocalRoot = (Join-Path $env:TEMP 'rf-vertailu-data'),
     [string]$ResultsRoot = (Join-Path $PSScriptRoot 'results'),
     [ValidateSet('Launch','Search','SearchUi','Copy','Delete')][string[]]$Stages = @('Launch','Search','SearchUi','Copy','Delete'),
-    [ValidateRange(10,900)][int]$UiTimeoutSeconds = 120
+    [ValidateRange(10,900)][int]$UiTimeoutSeconds = 120,
+    # An 8 GiB upload at ~9 MiB/s takes ~900 s, so the native step needs more headroom.
+    [ValidateRange(60,14400)][int]$NativeTimeoutSeconds = 3600,
+    [ValidateSet('A','B')][string[]]$CopyDatasets = @('A','B'),
+    [ValidateSet('share-to-local','local-to-share')][string[]]$CopyDirections = @('share-to-local','local-to-share')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,7 +64,7 @@ function Invoke-Live([string]$Name, [hashtable]$Variables) {
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit(900000)) {
+        if (!$process.WaitForExit($NativeTimeoutSeconds * 1000)) {
             $process.Kill($true)
             $process.WaitForExit()
             throw "Timed out: $Name"
@@ -335,8 +339,8 @@ try {
             }
 
             if ('Copy' -in $Stages) {
-                foreach ($dataset in $dataSets) {
-                    foreach ($direction in @('share-to-local','local-to-share')) {
+                foreach ($dataset in @($dataSets | Where-Object { $_ -in $CopyDatasets })) {
+                    foreach ($direction in $CopyDirections) {
                         foreach ($round in 0..3) {
                             foreach ($app in Get-AppOrder $round $offset) {
                                 Add-Sample $root 'Copy' "$dataset $direction" $round $app {
