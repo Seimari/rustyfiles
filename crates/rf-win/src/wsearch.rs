@@ -499,7 +499,10 @@ mod tests {
         let remote = remote_target(&root).expect("not a share folder whose server can be asked");
         let q = std::env::var("RF_Q").unwrap_or_else(|_| "kind:document".into());
         println!("remote={remote:?}");
-        println!("sql={:?}", sql_with_scope(&remote.scope_url(), &q, 200).ok().and_then(|s| remote_catalog(&s, &remote.host)));
+        ensure_com();
+        let sql = sql_with_scope(&remote.scope_url(), &q, 200).unwrap();
+        println!("helper sql={sql}");
+        println!("remote sql={:?}", remote_catalog(&sql, &remote.host));
         let t = std::time::Instant::now();
         let mut first = None;
         let mut all = Vec::new();
