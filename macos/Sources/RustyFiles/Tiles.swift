@@ -303,7 +303,27 @@ final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
         }
     }
     override func scrollWheel(with event: NSEvent) {
-        if list?.commandScrolled(event) != true { super.scrollWheel(with: event) }
+        if list?.commandScrolled(event) == true { return }
+        super.scrollWheel(with: list?.listByColumns == true ? Self.sideways(event) : event)
+    }
+
+    /// The List fills column by column and only moves sideways, so a mouse wheel turned up or
+    /// down moves it left or right, as Explorer's List does (issue 3287). A trackpad already
+    /// scrolls sideways by itself and is left alone.
+    static func sideways(_ event: NSEvent) -> NSEvent {
+        guard !event.hasPreciseScrollingDeltas, event.scrollingDeltaX == 0, event.scrollingDeltaY != 0,
+              let cg = event.cgEvent?.copy() else { return event }
+        let pairs: [(CGEventField, CGEventField)] = [
+            (.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2),
+            (.scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2),
+        ]
+        for (v, h) in pairs {
+            cg.setIntegerValueField(h, value: cg.getIntegerValueField(v))
+            cg.setIntegerValueField(v, value: 0)
+        }
+        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: cg.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1))
+        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0)
+        return NSEvent(cgEvent: cg) ?? event
     }
 
     override func becomeFirstResponder() -> Bool {

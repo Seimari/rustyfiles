@@ -592,7 +592,12 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     // MARK: view mode
 
-    func setViewMode(_ mode: ViewMode) {
+    func setViewMode(_ mode: ViewMode, byHand: Bool = true) {
+        // A view picked by hand holds this folder while Adaptive is on (#3689).
+        // Picking the view already shown counts too.
+        if byHand, AppSettings.adaptiveLayout, archive == nil, let url, url.isFileURL {
+            AdaptiveManualViews.set(url, mode)
+        }
         guard mode != viewMode else { return }
         let keep = selectedRows
         let wasFocused = isFocused
@@ -857,7 +862,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             rearrange()
         case "viewMode":
             if settingsView?.isHidden ?? true {
-                setViewMode(AppSettings.defaultView)
+                setViewMode(AppSettings.defaultView, byHand: false)
             } else {
                 viewMode = AppSettings.defaultView
             }
@@ -3284,9 +3289,18 @@ extension FileListController {
     /// Layout › Adaptive: a folder of mostly pictures and videos shows as tiles (unless it
     /// remembers a layout of its own).
     func adaptLayout(for url: URL) {
-        guard AppSettings.adaptiveLayout, archive == nil, let folder,
-            AppSettings.syncLayout || FolderLayouts.get(url) == nil
-        else { return }
+        guard AppSettings.adaptiveLayout, archive == nil, let folder else { return }
+        // A view picked by hand in this folder holds until Adaptive is turned on
+        // again (#3689), so Back and Forward and the reload after a delete keep it.
+        if url.isFileURL, let manual = AdaptiveManualViews.get(url) {
+            if manual != viewMode {
+                viewMode = manual
+                applyViewModeQuietly()
+                reloadItems()
+            }
+            return
+        }
+        guard AppSettings.syncLayout || FolderLayouts.get(url) == nil else { return }
         let n = min(folder.count(), 300)
         guard n >= 4 else { return }
         let media: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "tif", "tiff", "bmp", "raw", "cr2", "nef", "arw", "dng",

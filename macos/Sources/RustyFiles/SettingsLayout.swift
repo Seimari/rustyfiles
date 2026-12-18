@@ -26,7 +26,12 @@ extension AppSettings {
     /// Folders that are mostly pictures and videos open as tiles.
     static var adaptiveLayout: Bool {
         get { d.bool(forKey: "adaptiveLayout") }
-        set { store(newValue, "adaptiveLayout") }
+        set {
+            // Turning Adaptive on hands the choice back to it: views picked by hand
+            // under an earlier Adaptive spell no longer hold their folders (#3689).
+            if newValue { AdaptiveManualViews.clear() }
+            store(newValue, "adaptiveLayout")
+        }
     }
 
     enum GroupBy: String, CaseIterable {
@@ -106,6 +111,28 @@ enum FolderLayouts {
         if all.count > 2000, let some = all.keys.first { all.removeValue(forKey: some) }
         UserDefaults.standard.set(all, forKey: key)
     }
+}
+
+/// Views picked by hand while Adaptive is on (#3689): Adaptive chooses a folder's view
+/// only until the user picks one there. Turning Adaptive on again clears these.
+@MainActor
+enum AdaptiveManualViews {
+    private static let key = "adaptiveManualViews"
+
+    static func get(_ url: URL) -> ViewMode? {
+        (UserDefaults.standard.dictionary(forKey: key)?[url.standardizedFileURL.path] as? String)
+            .flatMap(ViewMode.init(rawValue:))
+    }
+
+    static func set(_ url: URL, _ view: ViewMode) {
+        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        all[url.standardizedFileURL.path] = view.rawValue
+        // kept to the last 2000 folders
+        if all.count > 2000, let some = all.keys.first { all.removeValue(forKey: some) }
+        UserDefaults.standard.set(all, forKey: key)
+    }
+
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
 extension SettingsContent {

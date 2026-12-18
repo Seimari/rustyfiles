@@ -2720,15 +2720,15 @@ fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: V
                 rows.push(Item::Separator);
             }
             for app in &apps {
-                let (ext, name, items) = (ext.clone(), app.name.clone(), items.clone());
+                let (ext, id, items) = (ext.clone(), app.id.clone(), items.clone());
                 let picture = app.icon.as_ref().map(|i| fluent_menu::shell_menu_icon(i, cx)).unwrap_or_else(|| icon(L::AppWindow));
                 rows.push(Item::action(app.name.clone(), picture, move |_, cx| {
-                    let (ext, name, items) = (ext.clone(), name.clone(), items.clone());
+                    let (ext, id, items) = (ext.clone(), id.clone(), items.clone());
                     // an item inside an archive is extracted first (issue 2995)
                     crate::archive_view::with_real_items(cx, items, move |real| {
                         rf_win::sta::run(move |_| {
-                            if let Err(e) = rf_win::openwith::invoke(&ext, &name, &real) {
-                                log::warn!("open with {name:?}: {e:#}");
+                            if let Err(e) = rf_win::openwith::invoke(&ext, &id, &real) {
+                                log::warn!("open with {id:?}: {e:#}");
                             }
                         });
                         Ok(())

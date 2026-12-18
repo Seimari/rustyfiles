@@ -17,8 +17,11 @@ path = "src/bin/directlook.rs"
 # the speed test asks rustyfiles.com for a short result link (already in the tree through velopack)
 # socks-proxy: a SOCKS5 proxy in ALL_PROXY is used, not refused (issue 1243: the update check failed with "Connection refused"). The
 # feature has no dependencies of its own, and it reaches Velopack's downloads too (one ureq in the tree).
+# win-system-proxy: Windows' Internet Settings proxy (ProxyEnable/ProxyServer in the registry) is used when no environment proxy is set
+# (ureq reads only the environment by default; discussion #3759). Without it a system proxy was ignored and the update check never
+# reached GitHub. This reaches Velopack's downloads too (one ureq in the tree).
 # (3.5 only: ureq 3.6 makes rustls use aws-lc-rs, a C library built with cmake, which the ARM64 build cannot assume)
-ureq = { version = "~3.5", features = ["socks-proxy"] }
+ureq = { version = "~3.5", features = ["socks-proxy", "win-system-proxy"] }
 sha2.workspace = true
 rf-core.workspace = true
 # the Open/Save dialog request types (the DLL itself is a separate build output)

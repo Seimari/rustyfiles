@@ -922,6 +922,12 @@ fn location_width_now(live: Option<f32>, stored: u16, automatic: f32) -> f32 {
     live.or_else(|| (stored > 0).then(|| f32::from(stored))).unwrap_or(automatic)
 }
 
+/// The Location column's fitted width: the widest folder path shown plus the cell padding and a little air, kept inside the range
+/// its divider can be dragged to (issue 3738). Pure.
+fn location_fit_width(widest: f32) -> u16 {
+    (widest + 16. + 12.).round().clamp(70., 1000.) as u16
+}
+
 /// Drag payload of a details-header column edge.
 #[derive(Clone)]
 struct ColumnResize;
@@ -9188,7 +9194,7 @@ impl FolderView {
                             if ix == NAME_COL {
                                 this.fit_name_col(window, cx);
                             } else {
-                                this.reset_col_width(ix, cx);
+                                this.reset_col_width(ix, window, cx);
                             }
                             return;
                         }
@@ -9412,35 +9418,71 @@ impl FolderView {
         cx.notify();
     }
 
+    /// The Location column fitted to the folder paths shown (issue 3738): resetting it to the automatic share of the free width
+    /// never fitted its content, because that share is not measured from the paths and the column is not in the measured set the
+    /// other columns use (`auto_cols.rs`).
+    fn fit_location_col(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.col_drag = None;
+        self.location_live = None;
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        // (the longest paths by their letters: measuring every one of 100 000 would hold the frame, as in `fit_name_col`)
+        let mut paths: Vec<String> = self.visible.iter().filter_map(|&i| self.parent_of(i)).map(|d| d.to_string_lossy().into_owned()).collect();
+        // the header word itself must stay whole when every path shown is short
+        paths.push(t!("Konum").to_string());
+        paths.sort();
+        paths.dedup();
+        paths.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
+        let widest = paths
+            .iter()
+            .take(400)
+            .map(|n| f32::from(window.text_system().layout_line(n.as_str(), size, &[style.to_run(n.len())], None).width))
+            .fold(0., f32::max);
+        self.update_cols(cx, |c| c.location_width = location_fit_width(widest));
+        cx.notify();
+    }
+
     /// Every column fitted at once (discussion 906, "Size all columns to fit", as Explorer's header menu has it): the Name column to
-    /// the longest name, the others to their stock width, which for most of them is "as wide as the content" (`auto_cols.rs`).
+    /// the longest name, the Location column to the longest folder path, the others to their stock width, which for most of them is
+    /// "as wide as the content" (`auto_cols.rs`).
     fn fit_all_cols(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.col_live = None;
         self.location_live = None;
         self.col_dragged = 0;
         self.col_save_gen += 1;
+        let search = self.is_search();
         let d = crate::settings::ColumnPrefs::default();
         self.update_cols(cx, |c| {
             c.widths = d.widths;
             c.extra_widths = d.extra_widths;
             c.git_widths = d.git_widths;
-            c.location_width = d.location_width;
+            if !search {
+                c.location_width = d.location_width;
+            }
             c.modified_age_width = d.modified_age_width;
         });
         self.fit_name_col(window, cx);
+        if search {
+            self.fit_location_col(window, cx);
+        }
     }
 
-    /// The column at `ix` gets its stock width again, which for most columns means "as wide as its content" (`auto_cols.rs`).
-    fn reset_col_width(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// The column at `ix` gets its stock width again, which for most columns means "as wide as its content" (`auto_cols.rs`). The
+    /// Location column is measured from the folder paths shown instead (issue 3738).
+    fn reset_col_width(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.col_drag = None;
         self.col_live = None;
         self.col_dragged = 0;
         self.col_save_gen += 1;
         if ix == LOCATION_COL {
-            // back to sharing the free width with the Name column
-            self.location_live = None;
-            self.update_cols(cx, |c| c.location_width = 0);
-            cx.notify();
+            if self.is_search() {
+                self.fit_location_col(window, cx);
+            } else {
+                // back to sharing the free width with the Name column
+                self.location_live = None;
+                self.update_cols(cx, |c| c.location_width = 0);
+                cx.notify();
+            }
             return;
         }
         let d = crate::settings::ColumnPrefs::default();
@@ -11923,13 +11965,18 @@ mod tile_tests {
 
     #[test]
     fn the_location_column_keeps_the_width_it_was_dragged_to() {
-        use super::location_width_now;
+        use super::{location_fit_width, location_width_now};
         // issue 2417: no drag yet, so the automatic share of the free width holds
         assert_eq!(location_width_now(None, 0, 300.), 300.);
         // a width the user dragged it to holds over the automatic share
         assert_eq!(location_width_now(None, 420, 300.), 420.);
         // while the divider is in the hand the live width wins over both
         assert_eq!(location_width_now(Some(250.), 420, 300.), 250.);
+        // issue 3738: fitting adds the cell padding and a little air to the widest path shown
+        assert_eq!(location_fit_width(200.), 228);
+        // and stays inside the range the divider can be dragged to
+        assert_eq!(location_fit_width(0.), 70);
+        assert_eq!(location_fit_width(2000.), 1000);
     }
 
     #[test]

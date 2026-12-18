@@ -2042,6 +2042,8 @@ pub mod openwith {
     #[derive(Clone)]
     pub struct App {
         pub name: String,
+        /// (as on Windows, where a row is opened by the handler's identity: `rf_win::openwith::App::id`)
+        pub id: String,
         pub icon_location: String,
         pub icon_index: i32,
         pub icon: Option<ShellIcon>,

@@ -349,7 +349,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { finish(root) } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { finish(root) } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -728,5 +728,52 @@ enum SelfTest {
             check(false, "a folder with its own icon shows it in the list (issue 2343)")
         }
         done()
+    }
+
+    /// 21. a mouse wheel turned down moves the List (filled column by column) sideways (issue 3287).
+    private static func listWheel(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("list-wheel")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for i in 0..<400 {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(String(format: "a file with a long enough name %03d.txt", i)).path, contents: nil)
+        }
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        func waitUntil(_ ready: @escaping () -> Bool, then next: @escaping (Bool) -> Void) {
+            let deadline = Date().addingTimeInterval(6)
+            func poll() {
+                if ready() { return next(true) }
+                if Date() >= deadline { return next(false) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { poll() } }
+            }
+            poll()
+        }
+        // A scroll view does not move for a wheel event made here (it takes only the window's own
+        // event stream), so this checks what the List hands on: the wheel turned into sideways.
+        func wheelTest() {
+            waitUntil({ wc.list.listByColumns && wc.list.tiles.numberOfItems(inSection: 0) == 400 }) { ready in
+                var ok = false
+                if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0),
+                   let e = NSEvent(cgEvent: cg) {
+                    let t = TileCollectionView.sideways(e)
+                    ok = e.scrollingDeltaY != 0 && t.scrollingDeltaX == e.scrollingDeltaY && t.scrollingDeltaY == 0
+                }
+                check(ready && ok, "a mouse wheel moves the List sideways (issue 3287)")
+                wc.close()
+                done()
+            }
+        }
+        // the folder is read first: a load that ends later would put back the folder's own layout
+        waitUntil({ wc.list.folder?.count() == 400 }) { _ in
+            // the List fills by columns only without groups; the user's own settings are used,
+            // so the layout is put back as it was
+            let d = UserDefaults.standard, keys = ["viewMode", "groupBy", "folderLayouts"]
+            let was = keys.map { d.object(forKey: $0) }
+            wc.list.group(by: .none)
+            wc.list.setViewMode(.list)
+            for (key, value) in zip(keys, was) {
+                if let value { d.set(value, forKey: key) } else { d.removeObject(forKey: key) }
+            }
+            wheelTest()
+        }
     }
 }
