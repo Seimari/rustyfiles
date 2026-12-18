@@ -1274,3 +1274,67 @@ mod tests {
         assert!(!super::probe::opened(&seen, "OperationStatusWindow"), "the engine showed its progress window: {seen:?}");
     }
 }
+
+
+#[cfg(test)]
+mod network_bench_live {
+    use super::*;
+    use std::time::Instant;
+
+    fn path(key: &str) -> PathBuf {
+        PathBuf::from(std::env::var_os(key).unwrap_or_else(|| panic!("missing {key}")))
+    }
+
+    fn share_delete_target(p: &Path) {
+        use std::path::Component::Normal;
+        let mut parts = p.components();
+        let first = parts.next().expect("absolute share path");
+        assert!(first.as_os_str() == "K:" || first.as_os_str() == "T:");
+        assert!(matches!(parts.next(), Some(std::path::Component::RootDir)));
+        assert!(matches!(parts.next(), Some(Normal(n)) if n == "_rf-vertailu"));
+        assert!(matches!(parts.next(), Some(Normal(n)) if n == "delete"));
+        assert!(matches!(parts.next(), Some(Normal(n)) if n == "B"));
+        assert!(parts.next().is_none());
+        assert!(p.as_os_str() == r"K:\_rf-vertailu\delete\B" || p.as_os_str() == r"T:\_rf-vertailu\delete\B");
+        for ancestor in p.ancestors().take(3) {
+            let metadata = std::fs::symlink_metadata(ancestor).unwrap();
+            assert!(metadata.is_dir() && !crate::fastcopy::is_reparse(&metadata));
+        }
+    }
+
+    #[test]
+    #[ignore = "network benchmark harness"]
+    fn rf_network_operation_live() -> anyhow::Result<()> {
+        let src = path("RF_SRC");
+        let operation = std::env::var("RF_OP")?;
+        let dst = if operation.ends_with("copy") { Some(path("RF_DST")) } else { None };
+        if operation.ends_with("delete") {
+            share_delete_target(&src);
+        }
+        let paths = [src];
+        let tracker = quiet_tracker();
+        let t = Instant::now();
+        match operation.as_str() {
+            "rusty-copy" => anyhow::ensure!(
+                crate::fastcopy::transfer(Transfer::Copy, &paths, dst.as_deref().unwrap(), tracker)?,
+                "copy stopped"
+            ),
+            "shell-copy" => crate::bench::shell_copy_quiet(&paths, dst.as_deref().unwrap())?,
+            "rusty-delete" => anyhow::ensure!(
+                crate::fastdelete::delete_permanent(&paths, tracker, crate::fastdelete::threads_for(&paths))?,
+                "delete stopped"
+            ),
+            "shell-delete" => {
+                let op = new_op(windows::Win32::UI::Shell::FOF_NO_UI.0 as u32)?;
+                unsafe {
+                    op.DeleteItem(&item(&paths[0])?, None)?;
+                    op.PerformOperations()?;
+                    anyhow::ensure!(!op.GetAnyOperationsAborted()?.as_bool(), "delete stopped");
+                }
+            }
+            _ => anyhow::bail!("unknown RF_OP"),
+        }
+        println!("RF_MS {:.6}", t.elapsed().as_secs_f64() * 1000.0);
+        Ok(())
+    }
+}

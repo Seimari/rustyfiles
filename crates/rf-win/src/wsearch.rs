@@ -503,6 +503,10 @@ mod tests {
         let sql = sql_with_scope(&remote.scope_url(), &q, 200).unwrap();
         println!("helper sql={sql}");
         println!("remote sql={:?}", remote_catalog(&sql, &remote.host));
+        if std::env::var("RF_SQL_ONLY").as_deref() == Ok("1") {
+            println!("RF_SQL {}", remote_catalog(&sql, &remote.host).unwrap());
+            return;
+        }
         let t = std::time::Instant::now();
         let mut first = None;
         let mut all = Vec::new();

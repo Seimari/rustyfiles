@@ -527,7 +527,7 @@ pub fn measure_launch(app: &App, arg: &std::ffi::OsStr, title: &str, quiet: Dura
             // user's copy; started as a single instance, it hands the folder to the running one
             // (the test's own, with the test's settings)
             !before.contains(&w.hwnd)
-                && if app.kind.titles_its_folder() { w.title.contains(&leaf) } else { (w.pid == child_pid || runs_exe(w.pid, &app.exe)) && big_window(w.hwnd) }
+                && if app.kind.titles_its_folder() && !leaf.is_empty() { w.title.contains(&leaf) } else { (w.pid == child_pid || runs_exe(w.pid, &app.exe)) && big_window(w.hwnd) }
                 && (app.kind != AppKind::Rustyfiles || !app.env.iter().any(|(k, _)| k == "RUSTYFILES_MULTI_INSTANCE") || w.pid == child_pid)
         });
         if let Some(w) = found {
@@ -986,4 +986,35 @@ pub fn measure_in_process<T>(f: impl FnOnce() -> T) -> (T, InProcess) {
     peak.fetch_max(private(&me), Ordering::Relaxed);
     let extra = peak.load(Ordering::Relaxed).saturating_sub(start_mem);
     (out, InProcess { ms, cpu_ms: (end_cpu - start_cpu).max(0.0), extra_mb: extra as f64 / 1048576.0 })
+}
+
+
+#[cfg(test)]
+mod network_window_live {
+    use super::*;
+
+    #[test]
+    #[ignore = "opens a benchmark window on the interactive desktop"]
+    fn rf_network_window_live() -> anyhow::Result<()> {
+        let config = PathBuf::from(std::env::var("RF_CONFIG")?);
+        let folder = std::ffi::OsString::from(std::env::var("RF_FOLDER")?);
+        let app = if std::env::var("RF_APP")? == "Explorer" {
+            detect().into_iter().find(|app| app.kind == AppKind::Explorer).unwrap()
+        } else {
+            App {
+                kind: AppKind::Rustyfiles,
+                exe: PathBuf::from(std::env::var("RF_EXE")?),
+                env: vec![
+                    ("RUSTYFILES_MULTI_INSTANCE".into(), "1".into()),
+                    ("RUSTYFILES_CONFIG_DIR".into(), config.to_string_lossy().into_owned()),
+                    ("RUSTYFILES_MUTE".into(), "1".into()),
+                ],
+            }
+        };
+        let title = std::env::var("RF_TITLE").unwrap_or_default();
+        let result = measure_launch(&app, &folder, &title, QUIET, Duration::from_secs(60), &AtomicBool::new(false))?;
+        anyhow::ensure!(!result.timed_out, "window did not visually settle");
+        println!("RF_WINDOW {:.6} {:.6} {}", result.window_ms, result.settled_ms, result.shared);
+        Ok(())
+    }
 }

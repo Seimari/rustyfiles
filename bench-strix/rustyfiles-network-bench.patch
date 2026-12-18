@@ -1,0 +1,129 @@
+--- a/crates/rf-win/src/wsearch.rs
++++ b/crates/rf-win/src/wsearch.rs
+@@ -503,6 +503,10 @@
+         let sql = sql_with_scope(&remote.scope_url(), &q, 200).unwrap();
+         println!("helper sql={sql}");
+         println!("remote sql={:?}", remote_catalog(&sql, &remote.host));
++        if std::env::var("RF_SQL_ONLY").as_deref() == Ok("1") {
++            println!("RF_SQL {}", remote_catalog(&sql, &remote.host).unwrap());
++            return;
++        }
+         let t = std::time::Instant::now();
+         let mut first = None;
+         let mut all = Vec::new();
+--- a/crates/rf-win/src/fileops.rs
++++ b/crates/rf-win/src/fileops.rs
+@@ -1274,3 +1274,67 @@
+         assert!(!super::probe::opened(&seen, "OperationStatusWindow"), "the engine showed its progress window: {seen:?}");
+     }
+ }
++
++
++#[cfg(test)]
++mod network_bench_live {
++    use super::*;
++    use std::time::Instant;
++
++    fn path(key: &str) -> PathBuf {
++        PathBuf::from(std::env::var_os(key).unwrap_or_else(|| panic!("missing {key}")))
++    }
++
++    fn share_delete_target(p: &Path) {
++        use std::path::Component::Normal;
++        let mut parts = p.components();
++        let first = parts.next().expect("absolute share path");
++        assert!(first.as_os_str() == "K:" || first.as_os_str() == "T:");
++        assert!(matches!(parts.next(), Some(std::path::Component::RootDir)));
++        assert!(matches!(parts.next(), Some(Normal(n)) if n == "_rf-vertailu"));
++        assert!(matches!(parts.next(), Some(Normal(n)) if n == "delete"));
++        assert!(matches!(parts.next(), Some(Normal(n)) if n == "B"));
++        assert!(parts.next().is_none());
++        assert!(p.as_os_str() == r"K:\_rf-vertailu\delete\B" || p.as_os_str() == r"T:\_rf-vertailu\delete\B");
++        for ancestor in p.ancestors().take(3) {
++            let metadata = std::fs::symlink_metadata(ancestor).unwrap();
++            assert!(metadata.is_dir() && !crate::fastcopy::is_reparse(&metadata));
++        }
++    }
++
++    #[test]
++    #[ignore = "network benchmark harness"]
++    fn rf_network_operation_live() -> anyhow::Result<()> {
++        let src = path("RF_SRC");
++        let operation = std::env::var("RF_OP")?;
++        let dst = if operation.ends_with("copy") { Some(path("RF_DST")) } else { None };
++        if operation.ends_with("delete") {
++            share_delete_target(&src);
++        }
++        let paths = [src];
++        let tracker = quiet_tracker();
++        let t = Instant::now();
++        match operation.as_str() {
++            "rusty-copy" => anyhow::ensure!(
++                crate::fastcopy::transfer(Transfer::Copy, &paths, dst.as_deref().unwrap(), tracker)?,
++                "copy stopped"
++            ),
++            "shell-copy" => crate::bench::shell_copy_quiet(&paths, dst.as_deref().unwrap())?,
++            "rusty-delete" => anyhow::ensure!(
++                crate::fastdelete::delete_permanent(&paths, tracker, crate::fastdelete::threads_for(&paths))?,
++                "delete stopped"
++            ),
++            "shell-delete" => {
++                let op = new_op(windows::Win32::UI::Shell::FOF_NO_UI.0 as u32)?;
++                unsafe {
++                    op.DeleteItem(&item(&paths[0])?, None)?;
++                    op.PerformOperations()?;
++                    anyhow::ensure!(!op.GetAnyOperationsAborted()?.as_bool(), "delete stopped");
++                }
++            }
++            _ => anyhow::bail!("unknown RF_OP"),
++        }
++        println!("RF_MS {:.6}", t.elapsed().as_secs_f64() * 1000.0);
++        Ok(())
++    }
++}
+--- a/crates/rf-win/src/bench.rs
++++ b/crates/rf-win/src/bench.rs
+@@ -527,7 +527,7 @@
+             // user's copy; started as a single instance, it hands the folder to the running one
+             // (the test's own, with the test's settings)
+             !before.contains(&w.hwnd)
+-                && if app.kind.titles_its_folder() { w.title.contains(&leaf) } else { (w.pid == child_pid || runs_exe(w.pid, &app.exe)) && big_window(w.hwnd) }
++                && if app.kind.titles_its_folder() && !leaf.is_empty() { w.title.contains(&leaf) } else { (w.pid == child_pid || runs_exe(w.pid, &app.exe)) && big_window(w.hwnd) }
+                 && (app.kind != AppKind::Rustyfiles || !app.env.iter().any(|(k, _)| k == "RUSTYFILES_MULTI_INSTANCE") || w.pid == child_pid)
+         });
+         if let Some(w) = found {
+@@ -987,3 +987,34 @@
+     let extra = peak.load(Ordering::Relaxed).saturating_sub(start_mem);
+     (out, InProcess { ms, cpu_ms: (end_cpu - start_cpu).max(0.0), extra_mb: extra as f64 / 1048576.0 })
+ }
++
++
++#[cfg(test)]
++mod network_window_live {
++    use super::*;
++
++    #[test]
++    #[ignore = "opens a benchmark window on the interactive desktop"]
++    fn rf_network_window_live() -> anyhow::Result<()> {
++        let config = PathBuf::from(std::env::var("RF_CONFIG")?);
++        let folder = std::ffi::OsString::from(std::env::var("RF_FOLDER")?);
++        let app = if std::env::var("RF_APP")? == "Explorer" {
++            detect().into_iter().find(|app| app.kind == AppKind::Explorer).unwrap()
++        } else {
++            App {
++                kind: AppKind::Rustyfiles,
++                exe: PathBuf::from(std::env::var("RF_EXE")?),
++                env: vec![
++                    ("RUSTYFILES_MULTI_INSTANCE".into(), "1".into()),
++                    ("RUSTYFILES_CONFIG_DIR".into(), config.to_string_lossy().into_owned()),
++                    ("RUSTYFILES_MUTE".into(), "1".into()),
++                ],
++            }
++        };
++        let title = std::env::var("RF_TITLE").unwrap_or_default();
++        let result = measure_launch(&app, &folder, &title, QUIET, Duration::from_secs(60), &AtomicBool::new(false))?;
++        anyhow::ensure!(!result.timed_out, "window did not visually settle");
++        println!("RF_WINDOW {:.6} {:.6} {}", result.window_ms, result.settled_ms, result.shared);
++        Ok(())
++    }
++}
