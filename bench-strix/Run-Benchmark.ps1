@@ -106,7 +106,7 @@ function Measure-FileOperation([string]$App, [string]$Op, [string]$Source, [stri
     $engine = if ($App -eq 'rustyfiles') { 'rusty' } else { 'shell' }
     if ($Op -eq 'delete') { Assert-ShareTarget $Source -Tree }
     $output = Invoke-Live rf_network_operation_live @{ RF_OP = "$engine-$Op"; RF_SRC = $Source; RF_DST = $Destination }
-    $ms = [double](Get-Marker $output '^RF_MS ([0-9.]+)').Groups[1].Value
+    $ms = [double](Get-Marker $output '\bRF_MS ([0-9.]+)').Groups[1].Value
     if ($Op -eq 'delete') {
         if (Get-PlainItem $Source) { throw "Delete verification failed: $Source" }
     } else {
@@ -232,7 +232,7 @@ try {
                         $out = Invoke-Live rf_network_window_live @{
                             RF_APP = $app; RF_CONFIG = $config; RF_EXE = $ExePath; RF_FOLDER = $launch.Path
                         }
-                        $match = Get-Marker $out '^RF_WINDOW ([0-9.]+) ([0-9.]+) (true|false)'
+                        $match = Get-Marker $out '\bRF_WINDOW ([0-9.]+) ([0-9.]+) (true|false)'
                         @{
                             FirstMs = [double]$match.Groups[1].Value
                             TotalMs = [double]$match.Groups[2].Value
@@ -262,7 +262,7 @@ try {
                 $sql = $null
                 try {
                     $out = Invoke-Live wsearch_remote_live @{ RF_REMOTE = $searchRoot; RF_Q = $query; RF_SQL_ONLY = 1 }
-                    $sql = (Get-Marker $out '^RF_SQL ([^\r\n]+)').Groups[1].Value
+                    $sql = (Get-Marker $out '\bRF_SQL ([^\r\n]+)').Groups[1].Value
                 } catch { $sqlError = $_.Exception.Message }
                 foreach ($round in 0..3) {
                     foreach ($app in Get-AppOrder $round $offset) {
