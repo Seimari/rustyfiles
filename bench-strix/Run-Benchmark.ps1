@@ -81,6 +81,8 @@ function Get-Marker([string]$Output, [string]$Pattern) {
 }
 
 function Add-Sample([string]$Share, [string]$Case, [string]$Variant, [int]$Round, [string]$App, [scriptblock]$Measure) {
+    # Creating <resultDir>\STOP aborts between samples so the outer finally still cleans up.
+    if (Test-Path -LiteralPath (Join-Path $resultDir 'STOP')) { throw 'Stop requested (STOP file).' }
     Write-Host "[$Share] $Case $Variant | round $Round | $App"
     try { $sample = & $Measure }
     catch {
