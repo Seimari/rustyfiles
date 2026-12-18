@@ -1103,6 +1103,8 @@ pub struct Settings {
     /// The most hits one search returns. Set in settings.toml for folders and shares with more files than the default holds.
     #[serde(default = "default_search_max_results", skip_serializing_if = "is_default_search_max_results")]
     pub search_max_results: usize,
+    /// Keeps folder search beside the address so the current path stays visible (issue 3776).
+    pub search_box_always: bool,
     /// Buttons of the command bar that are hidden ("new", "cut", "copy", "paste", "rename",
     /// "share", "delete", "props", "filter", "sort", "view", "preview").
     pub toolbar_hidden: Vec<String>,
@@ -2240,6 +2242,7 @@ impl Default for Settings {
             recent_removed: Vec::new(),
             search_history: Vec::new(),
             search_max_results: DEFAULT_SEARCH_MAX_RESULTS,
+            search_box_always: false,
             toolbar_hidden: Vec::new(),
             toolbar_order: Vec::new(),
             toolbar_right_order: Vec::new(),

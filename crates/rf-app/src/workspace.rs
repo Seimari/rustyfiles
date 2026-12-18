@@ -680,6 +680,22 @@ fn toolbar_chrome(available_width: f32, explorer_look: bool, has_settings_button
     }
 }
 
+fn toolbar_search_box_width(available_width: f32, chrome: ToolbarChrome, has_settings_button: bool) -> Option<f32> {
+    // Keep room for the breadcrumb and the command button before adding the search box (issue 3776).
+    if chrome.compact {
+        return None;
+    }
+    let nav_count = if has_settings_button { 5. } else { 4. };
+    let reserved = 2. * chrome.pad_x_px
+        + nav_count * chrome.nav_button_px
+        + STATUS_CENTER_BUTTON_W
+        + (nav_count + 2.) * chrome.gap_px
+        + 2. * chrome.omnibar_margin_x_px
+        + chrome.omnibar_min_w_px;
+    let room = available_width - reserved;
+    (room >= 144.).then_some(room.min(240.))
+}
+
 fn main_sidebar_visible(sidebar_open: bool, compact_mode: bool, viewport_width: f32, sidebar_width: f32, vertical_tabs_width: f32) -> bool {
     sidebar_open && !compact_mode && viewport_width >= sidebar_width + vertical_tabs_width + rf_core::previewpane::LIST_MIN_W
 }
@@ -2467,6 +2483,14 @@ impl Workspace {
                 if let Some(tab) = this.tabs.get(this.active).map(|t| t.view().clone()) {
                     tab.update(cx, |v, cx| v.set_query(q, cx));
                 }
+            }
+            // A direct click in the separate box also opens its history and sets the search scope (issue 3776).
+            if let InputEvent::Focus = ev
+                && !this.search_mode
+                && cx.global::<crate::settings::Settings>().search_box_always
+            {
+                this.begin_search(cx);
+                cx.notify();
             }
             // clicking elsewhere: the Omnibar shows the path again (the query stays as a chip)
             if let InputEvent::Blur = ev {
@@ -6898,6 +6922,12 @@ impl Workspace {
         let explorer_look = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let has_settings_button = cx.global::<crate::settings::Settings>().toolbar_extra.iter().any(|k| k == "settings");
         let chrome = toolbar_chrome(available_width, explorer_look, has_settings_button);
+        let search_box_width = if cx.global::<crate::settings::Settings>().search_box_always {
+            toolbar_search_box_width(available_width, chrome, has_settings_button)
+        } else {
+            None
+        };
+        let separate_search = search_box_width.is_some();
         let tab = self.active_tab().read(cx);
         let can_back = tab.history.can_back();
         let can_fwd = tab.history.can_forward();
@@ -6905,29 +6935,30 @@ impl Workspace {
         let can_up = loc.parent().is_some();
         // The Omnibar shows the search box only while it is being typed in; afterwards the path
         // comes back and a small chip keeps the active query visible (and clearable).
-        let searching = self.search_mode;
+        let searching = self.search_mode && !separate_search;
         let live_query = self.search.read(cx).value().to_string();
+        let has_live_query = !live_query.is_empty();
         let active_query: Option<String> = match &loc {
             Location::Search { query, .. } => Some(query.clone()),
-            _ => (!live_query.is_empty()).then_some(live_query),
+            _ => has_live_query.then_some(live_query),
         };
 
-        let suggestions = if self.search_mode { self.render_search_history(p, cx) } else { self.render_suggestions(p, cx) };
+        let suggestions = if searching { self.render_search_history(p, cx) } else { self.render_suggestions(p, cx) };
         let field: AnyElement = if searching {
-            // (Arabic or Persian typed here: Ctrl+A lit one letter, issue 2015; the rename boxes' way draws the whole selection)
-            crate::rtl::selection(&self.search, rems(0.875), crate::text_menu::input(&self.search).appearance(false).cleanable(true)).into_any_element()
+            self.render_search_input()
         } else if self.editing_address {
             crate::rtl::selection(&self.address, rems(0.875), crate::text_menu::input(&self.address).appearance(false)).into_any_element()
         } else {
             self.render_breadcrumb(&loc, p, window, cx).into_any_element()
         };
         let focused = self.editing_address || searching;
-        let chip = active_query.filter(|_| !searching).map(|q| {
+        // A recursive search can still be active when switching back to a tab with an empty input (issue 3776).
+        let chip = active_query.filter(|_| !self.search_mode && (!separate_search || !has_live_query)).map(|q| {
             h_flex()
                 .id("search-chip")
                 .when(!chrome.compact, |d| d.flex_shrink_0())
                 .when(chrome.compact, |d| d.flex_shrink(1.).min_w(px(44.)))
-                .max_w(px(220.))
+                .max_w(px(if separate_search { 96. } else { 220. }))
                 .h(px(24.))
                 .pl_2()
                 .gap_1()
@@ -6976,6 +7007,16 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
         };
+        let scope_btn = |cx: &mut Context<Self>| {
+            mode_btn("omni-scope", L::Network, self.search_everywhere, "Her yerde ara", cx, |this, _, cx| {
+                this.search_everywhere = !this.search_everywhere;
+                if this.picker().is_some() {
+                    let on = this.search_everywhere;
+                    crate::settings::update(cx, |s| s.picker_search_everywhere = on);
+                }
+                cx.notify();
+            })
+        };
         let omnibar = h_flex()
             .id("omnibar")
             // a press anywhere else (the title bar, the toolbar, the tabs: they take no focus) ends the address's editing, as Explorer's does
@@ -7007,15 +7048,9 @@ impl Workspace {
             .relative()
             // the New Year's frost (seasonal.rs)
             .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(if explorer_look { f32::from(theme::RADIUS) } else { 18. }, p.dark)))
-            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if this.search_mode && ev.keystroke.key == "escape" {
-                    this.exit_search(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                if this.search_mode {
-                    crate::rtl::handle_key_down(&this.search, ev, cx);
-                    this.search_history_key(ev, cx);
+            .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                if this.search_mode && !separate_search {
+                    this.search_key(ev, window, cx);
                 } else {
                     if this.editing_address {
                         crate::rtl::handle_key_down(&this.address, ev, cx);
@@ -7038,29 +7073,50 @@ impl Workspace {
             .when(!chrome.compact, |d| d.child(div().w(px(1.)).h(px(18.)).mx_1().bg(p.divider)))
             // (issue 736: while searching, the globe widens the scope to every indexed drive —
             // the scope a search on Home already has; the chip of a live everywhere-search is the same thing)
-            .when(searching, |d| {
-                d.child(mode_btn("omni-scope", L::Network, self.search_everywhere, "Her yerde ara", cx, |this, _, cx| {
-                    this.search_everywhere = !this.search_everywhere;
-                    if this.picker().is_some() {
-                        let on = this.search_everywhere;
-                        crate::settings::update(cx, |s| s.picker_search_everywhere = on);
-                    }
-                    cx.notify();
-                }))
-            })
+            .when(searching, |d| d.child(scope_btn(cx)))
             .when(!chrome.compact, |d| {
                 d.child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), "Komut paleti  (Ctrl+Shift+P)", cx, |this, window, cx| {
                     this.toggle_command_palette(window, cx)
                 }))
             })
-            .when(!chrome.compact || !searching, |d| {
+            .when(!separate_search && (!chrome.compact || !searching), |d| {
                 d.child(mode_btn("omni-search", L::Search, searching, "Ara  (Ctrl+F)", cx, |this, window, cx| this.enter_search(window, cx)))
             })
-            .on_click(cx.listener(|this, _, window, cx| {
-                if !this.editing_address && !this.search_mode {
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !this.editing_address && (!this.search_mode || separate_search) {
                     this.begin_address_edit(window, cx);
                 }
             }));
+
+        let search_box = search_box_width.map(|width| {
+            h_flex()
+                .id("omnibar-search-box")
+                .role(Role::Group)
+                .aria_label(accessible_name(t!("Ara  (Ctrl+F)")))
+                .w(px(width))
+                .flex_shrink_0()
+                .h(px(if explorer_look { 40. } else { 36. }))
+                .pl_2()
+                .pr_1()
+                .gap_1()
+                .items_center()
+                .when(explorer_look, |d| d.rounded(theme::RADIUS))
+                .when(!explorer_look, |d| d.rounded_full())
+                .bg(p.content_bg)
+                .border_1()
+                .border_color(if self.search_mode { p.accent } else { p.border })
+                .relative()
+                .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.search_key(ev, window, cx)))
+                .child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(self.render_search_input()))
+                .children(self.render_search_history(p, cx))
+                .when(self.search_mode, |d| d.child(scope_btn(cx)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.search_mode {
+                        this.enter_search(window, cx);
+                    }
+                }))
+        });
 
         let nav_px = chrome.nav_button_px;
         h_flex()
@@ -7086,6 +7142,7 @@ impl Workspace {
             .child(self.nav_button("up", L::ArrowUp, nav_px, can_up, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.up(cx))))
             .child(self.nav_button("refresh", L::RotateCw, nav_px, true, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
             .child(omnibar)
+            .children(search_box)
             .child(crate::status_center::render_button(&self.ops, p, cx))
             // Settings as a button of its own (in place of the sidebar's row, when asked for): beside the Status Center, in the row
             // that every page has. On the command bar it was gone wherever the bar is not drawn (Home, the Recycle Bin, Settings
@@ -7104,7 +7161,28 @@ impl Workspace {
             })
     }
 
+    fn render_search_input(&self) -> AnyElement {
+        // (Arabic or Persian typed here: Ctrl+A lit one letter, issue 2015; the rename boxes' way draws the whole selection)
+        crate::rtl::selection(&self.search, rems(0.875), crate::text_menu::input(&self.search).appearance(false).cleanable(true)).into_any_element()
+    }
+
+    fn search_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape" {
+            self.exit_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        crate::rtl::handle_key_down(&self.search, ev, cx);
+        self.search_history_key(ev, cx);
+    }
+
     fn enter_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_search(cx);
+        self.search.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    fn begin_search(&mut self, cx: &mut Context<Self>) {
         self.search_mode = true;
         self.search_hist_sel = None;
         self.finish_address_edit();
@@ -7114,8 +7192,6 @@ impl Workspace {
             // somewhere else, as Listary's)
             || (self.picker().is_some() && cx.global::<crate::settings::Settings>().picker_search_everywhere);
         self.clear_suggestions();
-        self.search.update(cx, |s, cx| s.focus(window, cx));
-        cx.notify();
     }
 
     fn exit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -12725,7 +12801,7 @@ mod responsive_chrome_tests {
         CONTENT_BORDER_W, CONTENT_CARD_RIGHT_MARGIN_W, NARROW_PREVIEW_LIST_MIN_W, SESSION_LABEL_MAX_W, SHELF_MIN_W,
         SHELF_W, STATUS_CENTER_BUTTON_W, TAB_MIN_W, TITLEBAR_LEAD, TITLEBAR_NEW_TAB_SIZE, TITLEBAR_WINDOW_BUTTONS_W, VTAB_COLLAPSED_W,
         docked_right_preview_width, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
-        should_scroll_active_tab, titlebar_content_width, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
+        should_scroll_active_tab, titlebar_content_width, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome, toolbar_search_box_width,
     };
 
     #[test]
@@ -12778,6 +12854,23 @@ mod responsive_chrome_tests {
                 assert!(!wide.compact);
                 assert_eq!(wide.nav_button_px, 32.);
                 assert_eq!(wide.omnibar_min_w_px, 160.);
+            }
+        }
+    }
+
+    #[test]
+    fn separate_search_box_shrinks_then_yields_to_the_magnifier() {
+        for explorer_look in [false, true] {
+            for has_settings in [false, true] {
+                let width = |available| toolbar_search_box_width(
+                    available,
+                    toolbar_chrome(available, explorer_look, has_settings),
+                    has_settings,
+                );
+                assert_eq!(width(320.), None);
+                assert_eq!(width(800.), Some(240.));
+                let intermediate = if explorer_look { 645. } else { 550. };
+                assert!(matches!(width(intermediate), Some(w) if w >= 144. && w < 240.));
             }
         }
     }

@@ -4076,6 +4076,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let windows_icons = s.toolbar_windows_icons;
     // the switch and the buttons it shows stand together (issue 111)
     v.push((ag(AppearanceGroup::Toolbar), card(p, L::PanelTop, t!("Araç çubuğunu göster"), Some("Ctrl+Shift+B"), sw("toolbar", p, s.show_toolbar, |s, v| s.show_toolbar = v))));
+    v.push((ag(AppearanceGroup::Toolbar), card(p, L::Search, t!("Arama kutusunu her zaman göster"), Some(t!("Adres çubuğunun yanında ayrı bir arama kutusu gösterir")), sw("search-box-always", p, s.search_box_always, |s, v| s.search_box_always = v))));
     v.push((ag(AppearanceGroup::Toolbar), expander(
         "toolbar-buttons",
         p,

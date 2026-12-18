@@ -1179,6 +1179,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Resmi kaldır", "Remove image"),
     ("Yazı tipi", "Font"),
     ("Araç çubuğunu göster", "Show toolbar"),
+    ("Arama kutusunu her zaman göster", "Always show the search box"),
+    ("Adres çubuğunun yanında ayrı bir arama kutusu gösterir", "Show a separate search box beside the address bar"),
     ("Durum çubuğunu göster", "Show status bar"),
     ("Durum çubuğunda toplam medya süresi", "Total media duration in the status bar"),
     ("Video veya ses dosyaları seçildiğinde durum çubuğunda toplam süreyi gösterir", "Shows the combined duration in the status bar when video or audio files are selected"),
